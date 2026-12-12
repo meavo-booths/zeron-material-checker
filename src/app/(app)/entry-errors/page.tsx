@@ -7,8 +7,15 @@ import {
   formatPercent,
   formatQuantity,
 } from "@/lib/analysis/outliers";
+import type { EntryCheckReason } from "@/lib/analysis/entry-checks";
 
 type SearchParams = Promise<{ itemCode?: string }>;
+
+const ENTRY_CHECK_LABELS: Record<EntryCheckReason, string> = {
+  currency_leva: "Leva?",
+  decimal_slip: "Decimal slip",
+  line_total_mismatch: "Total ≠ qty × price",
+};
 
 export default async function EntryErrorsPage({
   searchParams,
@@ -17,7 +24,7 @@ export default async function EntryErrorsPage({
 }) {
   await requireZeronAccess();
   const params = await searchParams;
-  const { findings, stats } = await getUnitMismatchDashboardData({
+  const { findings, entryChecks, stats } = await getUnitMismatchDashboardData({
     itemCode: params.itemCode?.trim() || undefined,
   });
 
@@ -26,14 +33,16 @@ export default async function EntryErrorsPage({
       <div>
         <h1 className="text-2xl font-semibold text-meavo-ink">Entry errors</h1>
         <p className="mt-1 text-sm text-meavo-grey">
-          Suspected unit-of-measure mistakes: quantity and unit price move in opposite
-          directions by roughly the same factor (e.g. 5×30m rolls entered as 150 rolls).
+          Delivery lines that look mistyped: prices entered in leva, misplaced decimal
+          points, totals that do not match quantity × unit cost, and unit-of-measure
+          mix-ups (e.g. 5×30m rolls entered as 150 rolls).
         </p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-4">
         <StatCard label="Deliveries scanned" value={stats.totalDeliveries} />
-        <StatCard label="Suspected rows" value={stats.suspectedRows} />
+        <StatCard label="Price entry checks" value={stats.entryCheckRows} />
+        <StatCard label="Unit mix-ups" value={stats.suspectedRows} />
         <StatCard label="Affected items" value={stats.affectedItems} />
       </div>
 
@@ -54,6 +63,72 @@ export default async function EntryErrorsPage({
           Apply filter
         </button>
       </form>
+
+      <section className="space-y-3">
+        <h2 className="text-lg font-semibold text-meavo-ink">Price entry checks</h2>
+        {entryChecks.length === 0 ? (
+          <div className="card">
+            <p className="text-sm text-meavo-grey">
+              No leva prices, decimal slips or mismatched totals found.
+            </p>
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Check</th>
+                  <th>Item</th>
+                  <th>Date · process</th>
+                  <th className="text-right">Qty</th>
+                  <th className="text-right">Unit cost</th>
+                  <th className="text-right">Usual</th>
+                  <th className="text-right">At stake</th>
+                  <th>Why</th>
+                </tr>
+              </thead>
+              <tbody>
+                {entryChecks.map((row) => (
+                  <tr key={`${row.id}-${row.reason}`}>
+                    <td>
+                      <span
+                        className={
+                          row.reason === "line_total_mismatch" ? "badge-warning" : "badge-danger"
+                        }
+                      >
+                        {ENTRY_CHECK_LABELS[row.reason]}
+                      </span>
+                    </td>
+                    <td>
+                      <Link
+                        href={`/items/${encodeURIComponent(row.itemCode)}`}
+                        className="font-medium hover:underline"
+                      >
+                        {row.itemCode}
+                      </Link>{" "}
+                      {row.itemName || "—"}
+                    </td>
+                    <td className="whitespace-nowrap">
+                      {formatDate(row.deliveryDate)} · {row.processNumber || "—"}
+                    </td>
+                    <td className="text-right">
+                      {formatQuantity(row.quantity)} {row.unit ?? ""}
+                    </td>
+                    <td className="text-right">{formatCurrency(row.unitCost)}</td>
+                    <td className="text-right">
+                      {row.baselineUnitCost === null ? "—" : formatCurrency(row.baselineUnitCost)}
+                    </td>
+                    <td className="text-right">{formatCurrency(row.impact)}</td>
+                    <td className="text-meavo-grey">{row.explanation}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <h2 className="text-lg font-semibold text-meavo-ink">Unit-of-measure mix-ups</h2>
 
       {findings.length === 0 ? (
         <div className="card">

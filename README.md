@@ -87,6 +87,23 @@ npx tsx --env-file=.env.local scripts/seed-zeron-tool-card.ts
 
 Attachment in Zeron is inferred from column L: non-empty means yes.
 
+### Line-ID exports (preferred)
+
+The Zeron report „Опис на въведените доставки (детайлно) test“ (Справки → Търговия → Доставки) also shows **ID Процес** and **ID ред**. When the import finds an `ID ред` column it switches to line mode. Columns are matched by header, so their order doesn't matter.
+
+- **Merged copies.** Zeron repeats a line once per attached file. The import merges these copies by `ID ред` and joins the file names.
+- **Extra costs.** Lines with a label in `Доп.разход` (Мито, Доставка…) are extra costs. Each shares the `ID ред` of the material line it belongs to, and its `Себестойност` is added to that line's `extraCost`.
+- **Process replacement.** Each import replaces every stored row of the processes it contains, so corrections made in Zeron replace the old rows instead of duplicating them. Older exports can no longer re-add a process once it has been loaded by line ID.
+- **Numbers.** Thousands may be grouped with spaces (`1 587.60`). A single `.` or `,` is read as the decimal mark.
+
+The **Entry errors** page checks for three kinds of mistake:
+
+- prices entered in leva (unit cost ≈ 1.95583× the item's median);
+- misplaced decimal points (≈ 10×, 100× or 1000×);
+- line totals that don't equal quantity × unit cost.
+
+Unit-of-measure mix-ups are listed below these.
+
 ## Deploy
 
 See [docs/deployment.md](docs/deployment.md).

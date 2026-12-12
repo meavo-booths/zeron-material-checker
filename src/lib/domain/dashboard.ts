@@ -9,6 +9,7 @@ import {
   type ItemOutlierSummary,
 } from "@/lib/analysis/outliers";
 import { analyzeUnitMismatches } from "@/lib/analysis/unit-mismatch";
+import { analyzeEntryChecks } from "@/lib/analysis/entry-checks";
 
 function toNumber(value: string | null | undefined): number {
   if (!value) return 0;
@@ -222,10 +223,13 @@ export async function getUnitMismatchDashboardData(filters?: {
     itemCode: filters?.itemCode,
   });
   const findings = analyzeUnitMismatches(deliveries);
+  const entryChecks = analyzeEntryChecks(deliveries);
 
   return {
     findings,
+    entryChecks,
     stats: {
+      entryCheckRows: entryChecks.length,
       totalDeliveries: deliveries.length,
       suspectedRows: findings.length,
       affectedItems: new Set(findings.map((f) => f.itemCode)).size,
