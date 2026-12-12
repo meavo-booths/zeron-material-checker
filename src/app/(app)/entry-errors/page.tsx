@@ -24,7 +24,7 @@ export default async function EntryErrorsPage({
 }) {
   await requireZeronAccess();
   const params = await searchParams;
-  const { findings, entryChecks, stats } = await getUnitMismatchDashboardData({
+  const { findings, entryChecks, missingDeliveries, stats } = await getUnitMismatchDashboardData({
     itemCode: params.itemCode?.trim() || undefined,
   });
 
@@ -35,12 +35,15 @@ export default async function EntryErrorsPage({
         <p className="mt-1 text-sm text-meavo-grey">
           Delivery lines that look mistyped: prices entered in leva, misplaced decimal
           points, totals that do not match quantity × unit cost, and unit-of-measure
-          mix-ups (e.g. 5×30m rolls entered as 150 rolls).
+          mix-ups (e.g. 5×30m rolls entered as 150 rolls). Also lists deliveries that a
+          newer Zeron export no longer contains, which usually means they were deleted or
+          re-entered in Zeron and are now counted twice.
         </p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-5">
         <StatCard label="Deliveries scanned" value={stats.totalDeliveries} />
+        <StatCard label="Missing from Zeron" value={stats.missingDeliveries} />
         <StatCard label="Price entry checks" value={stats.entryCheckRows} />
         <StatCard label="Unit mix-ups" value={stats.suspectedRows} />
         <StatCard label="Affected items" value={stats.affectedItems} />
@@ -63,6 +66,59 @@ export default async function EntryErrorsPage({
           Apply filter
         </button>
       </form>
+
+      {missingDeliveries.length > 0 && (
+        <section className="space-y-3">
+          <div>
+            <h2 className="text-lg font-semibold text-meavo-ink">
+              Deliveries missing from Zeron&apos;s latest export
+            </h2>
+            <p className="mt-1 text-sm text-meavo-grey">
+              A newer export covered these dates but didn&apos;t contain these processes. Look
+              each one up in Zeron: if it was deleted, or re-entered under a new number, its
+              rows here are stale and should be removed. A delivery whose lines were all
+              rejected at import (e.g. no unit cost) can also show up here.
+            </p>
+          </div>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Process</th>
+                  <th>Date</th>
+                  <th className="text-right">Lines</th>
+                  <th className="text-right">Value</th>
+                  <th>Last imported from</th>
+                  <th>Not in</th>
+                </tr>
+              </thead>
+              <tbody>
+                {missingDeliveries.map((row) => (
+                  <tr key={`${row.processNumber}-${row.importRunId}`}>
+                    <td className="font-medium">
+                      {row.processNumber}
+                      {!row.lineKeyed && (
+                        <span className="badge-warning ml-2">old format</span>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap">{formatDate(row.deliveryDate)}</td>
+                    <td className="text-right">{row.lineCount}</td>
+                    <td className="text-right">{formatCurrency(row.totalCost)}</td>
+                    <td className="text-meavo-grey">
+                      {row.importSourceName} · {formatDate(row.importedAt)}
+                    </td>
+                    <td className="text-meavo-grey">
+                      {row.missingFrom.sourceName} · {formatDate(row.missingFrom.importedAt)}{" "}
+                      (covers {formatDate(row.missingFrom.firstDate)}–
+                      {formatDate(row.missingFrom.lastDate)})
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       <section className="space-y-3">
         <h2 className="text-lg font-semibold text-meavo-ink">Price entry checks</h2>
