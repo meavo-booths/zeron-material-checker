@@ -54,6 +54,20 @@ function toCreateInput(
     attachmentPresent: row.attachmentPresent,
     sourceTab: sourceType === ZeronImportSourceType.GOOGLE_SHEET_TAB ? sourceName : null,
     sourceType,
+    documentNumber: row.documentNumber,
+    accountingDate: row.accountingDate,
+    documentDate: row.documentDate,
+    supplierCode: row.supplierCode,
+    supplierName: row.supplierName,
+    supplierTaxId: row.supplierTaxId,
+    supplierInvoiceNumber: row.supplierInvoiceNumber,
+    netUnitPrice: row.netUnitPrice,
+    originalUnitPrice: row.originalUnitPrice,
+    currency: row.currency,
+    exchangeRate: row.exchangeRate,
+    enteredBy: row.enteredBy,
+    processCompleted: row.processCompleted,
+    extraCostDetails: row.extraCostDetails ?? undefined,
   }));
 }
 
