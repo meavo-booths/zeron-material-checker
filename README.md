@@ -89,17 +89,20 @@ Attachment in Zeron is inferred from column L: non-empty means yes.
 
 ### Line-ID exports (preferred)
 
-The Zeron report „Опис на въведените доставки (детайлно) test“ (Справки → Търговия → Доставки) also shows **ID Процес** and **ID ред**. When the import finds an `ID ред` column it switches to line mode. Columns are matched by header, so their order doesn't matter.
+The Zeron report „Опис на въведените доставки (детайлно) test“ (Справки → Търговия → Доставки) also shows **ID Процес** and **ID ред**. When the import finds an `ID ред` column it switches to line mode. Columns are matched by header, so their order doesn't matter. A header that equals a known name wins over one that only contains it, and each header feeds one field, so „Дата осчетоводяване“ cannot replace the date („Дата изпълнение процес“) and „Доп.разход - документ“ cannot replace `Доп.разход`.
 
 - **Merged copies.** Zeron repeats a line once per attached file. The import merges these copies by `ID ред` and joins the file names.
-- **Extra costs.** Lines with a label in `Доп.разход` (Мито, Доставка…) are extra costs. Each shares the `ID ред` of the material line it belongs to, and its `Себестойност` is added to that line's `extraCost`.
+- **Extra costs.** Rows with `OperationType` 30 are extra costs (Мито, Доставка…), with or without a label in `Доп.разход`. Older exports without that column mark them with a label, or with an amount and no quantity or unit cost. Each shares the `ID ред` of the material line it belongs to; its `Себестойност` is added to that line's `extraCost` and listed, with the supplier, document, date and process of the charge, in `extraCostDetails`. Zeron's `Ед.себестойност` and `Себестойност` on the material line already include these charges; `Нетна цена` does not.
+- **Document, supplier and price details.** When the report has them, each line also stores the Zeron document (`Документ No`), the accounting and invoice dates, the supplier (`Код контрагент`, `Име контрагент`, `ЕИК/ЕГН`), the supplier's invoice number (`Коресп. док. No`), the net price in EUR (`Нетна цена`), the invoice price, currency and rate (`Ориг. цена`, `Валута`, `Курс`), who entered it (`Съставител`) and whether the process is finished (`Приключен процес`).
 - **Process replacement.** Each import replaces every stored row of the processes it contains, so corrections made in Zeron replace the old rows instead of duplicating them. Older exports can no longer re-add a process once it has been loaded by line ID.
 - **Numbers.** Thousands may be grouped with spaces (`1 587.60`). A single `.` or `,` is read as the decimal mark.
 
-The **Entry errors** page checks for three kinds of mistake:
+The **Entry errors** page checks for these kinds of mistake. Prices are compared on the net price when the export has it, so a change in allocated freight or customs is not mistaken for a price change.
 
-- prices entered in leva (unit cost ≈ 1.95583× the item's median);
-- misplaced decimal points (≈ 10×, 100× or 1000×);
+- prices entered in leva (≈ 1.95583× the item's median);
+- prices exactly twice or half the median, which usually means a pack-size or quantity mix-up; a ratio near both 1.956 and 2 gets the nearer label;
+- misplaced decimal points (≈ 10×, 100× or 1000× the median);
+- jumps of about 10×, 100× or 1000× from the item's previous delivery. Each is flagged once, where it happens, and the later deliveries that kept the new price count towards its amount at stake. The delivery that returns to the old price is not flagged;
 - line totals that don't equal quantity × unit cost.
 
 Unit-of-measure mix-ups are listed below these.

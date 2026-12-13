@@ -14,6 +14,12 @@ export type DeliveryPricePoint = {
   attachmentPresent: boolean;
   sourceTab: string | null;
   sourceFileName: string | null;
+  /** Invoice price in EUR before extra costs (Нетна цена); unitCost includes them. */
+  netUnitPrice?: number | null;
+  /** Дата осчетоводяване; deliveryDate is when the process was completed. */
+  accountingDate?: Date | null;
+  supplierName?: string | null;
+  supplierInvoiceNumber?: string | null;
 };
 
 export type OutlierDelivery = DeliveryPricePoint & {

@@ -7,13 +7,15 @@ import {
   formatPercent,
   formatQuantity,
 } from "@/lib/analysis/outliers";
-import type { EntryCheckReason } from "@/lib/analysis/entry-checks";
+import { comparablePrice, type EntryCheckReason } from "@/lib/analysis/entry-checks";
 
 type SearchParams = Promise<{ itemCode?: string }>;
 
 const ENTRY_CHECK_LABELS: Record<EntryCheckReason, string> = {
   currency_leva: "Leva?",
+  doubled_or_halved: "2× or ½",
   decimal_slip: "Decimal slip",
+  price_step: "Jump vs previous",
   line_total_mismatch: "Total ≠ qty × price",
 };
 
@@ -125,7 +127,8 @@ export default async function EntryErrorsPage({
         {entryChecks.length === 0 ? (
           <div className="card">
             <p className="text-sm text-meavo-grey">
-              No leva prices, decimal slips or mismatched totals found.
+              No leva prices, doubled prices, decimal slips, price jumps or mismatched totals
+              found.
             </p>
           </div>
         ) : (
@@ -137,8 +140,8 @@ export default async function EntryErrorsPage({
                   <th>Item</th>
                   <th>Date · process</th>
                   <th className="text-right">Qty</th>
-                  <th className="text-right">Unit cost</th>
-                  <th className="text-right">Usual</th>
+                  <th className="text-right">Net price</th>
+                  <th className="text-right">Usual / previous</th>
                   <th className="text-right">At stake</th>
                   <th>Why</th>
                 </tr>
@@ -165,12 +168,18 @@ export default async function EntryErrorsPage({
                       {row.itemName || "—"}
                     </td>
                     <td className="whitespace-nowrap">
-                      {formatDate(row.deliveryDate)} · {row.processNumber || "—"}
+                      {formatDate(row.accountingDate ?? row.deliveryDate)} · {row.processNumber || "—"}
+                      {row.supplierName ? (
+                        <div className="text-xs text-meavo-grey">
+                          {row.supplierName}
+                          {row.supplierInvoiceNumber ? ` · ${row.supplierInvoiceNumber}` : ""}
+                        </div>
+                      ) : null}
                     </td>
                     <td className="text-right">
                       {formatQuantity(row.quantity)} {row.unit ?? ""}
                     </td>
-                    <td className="text-right">{formatCurrency(row.unitCost)}</td>
+                    <td className="text-right">{formatCurrency(comparablePrice(row))}</td>
                     <td className="text-right">
                       {row.baselineUnitCost === null ? "—" : formatCurrency(row.baselineUnitCost)}
                     </td>

@@ -1,9 +1,15 @@
 import { createHash } from "node:crypto";
 import { parseCsv } from "@/lib/import/csv";
 
-const HEADER_ALIASES: Record<string, string[]> = {
-  processNumber: ["номер на процес", "процес no", "процес №", "process number", "process"],
-  date: ["дата", "date"],
+/**
+ * Header names per field, most specific first. A header that equals an alias wins over
+ * one that only contains it, and each header feeds one field, so the report's newer
+ * columns („Дата осчетоводяване“, „Доп.разход - документ“) cannot take over the
+ * date or extra-cost field.
+ */
+const HEADER_ALIASES: Record<DeliveryField, string[]> = {
+  processNumber: ["процес no", "процес №", "номер на процес", "process number", "process"],
+  date: ["дата изпълнение процес", "дата", "date"],
   itemCode: ["код артикул", "item code", "article code"],
   itemName: ["име артикул", "item name", "article name"],
   stockQuantity: ["стоково количество", "quantity", "stock quantity"],
@@ -15,7 +21,47 @@ const HEADER_ALIASES: Record<string, string[]> = {
   itemType: ["тип артикул", "item type"],
   sourceFileName: ["име файл", "file name", "filename"],
   lineId: ["id ред", "line id"],
+  operationType: ["operationtype", "operation type"],
+  documentNumber: ["документ no", "документ №"],
+  accountingDate: ["дата осчетоводяване"],
+  documentDate: ["дата документ"],
+  supplierCode: ["код контрагент"],
+  supplierName: ["име контрагент"],
+  supplierTaxId: ["еик/егн", "еик"],
+  supplierInvoiceNumber: ["коресп. док. no", "коресп. док. №"],
+  netUnitPrice: ["нетна цена"],
+  originalUnitPrice: ["ориг. цена"],
+  currency: ["валута"],
+  exchangeRate: ["курс"],
+  enteredBy: ["съставител"],
+  processCompleted: ["приключен процес"],
+  extraSupplier: ["доп.разход - доставчик"],
+  extraDocument: ["доп.разход - документ", "доп.разхос - документ"],
+  extraAccountingDate: ["доп.разход - дата осчет.", "доп.разход - дата осчет"],
+  extraProcessNumber: ["доп-разход - процес no", "доп.разход - процес no"],
 };
+
+/** Fields matched only by an exact header; the rest may also match a header containing an alias. */
+const EXACT_ONLY_FIELDS = new Set<DeliveryField>([
+  "operationType",
+  "documentNumber",
+  "accountingDate",
+  "documentDate",
+  "supplierCode",
+  "supplierName",
+  "supplierTaxId",
+  "supplierInvoiceNumber",
+  "netUnitPrice",
+  "originalUnitPrice",
+  "currency",
+  "exchangeRate",
+  "enteredBy",
+  "processCompleted",
+  "extraSupplier",
+  "extraDocument",
+  "extraAccountingDate",
+  "extraProcessNumber",
+]);
 
 const COLUMN_ORDER = [
   "processNumber",
@@ -35,7 +81,72 @@ const COLUMN_ORDER = [
 /** sourceKey prefix for rows keyed by Zeron's own line ID („ID ред“). */
 export const ZERON_LINE_KEY_PREFIX = "zeron-line:";
 
-export type DeliveryField = (typeof COLUMN_ORDER)[number] | "lineId";
+export type DeliveryField =
+  | (typeof COLUMN_ORDER)[number]
+  | "lineId"
+  | "operationType"
+  | "documentNumber"
+  | "accountingDate"
+  | "documentDate"
+  | "supplierCode"
+  | "supplierName"
+  | "supplierTaxId"
+  | "supplierInvoiceNumber"
+  | "netUnitPrice"
+  | "originalUnitPrice"
+  | "currency"
+  | "exchangeRate"
+  | "enteredBy"
+  | "processCompleted"
+  | "extraSupplier"
+  | "extraDocument"
+  | "extraAccountingDate"
+  | "extraProcessNumber";
+
+/** One extra-cost row (Мито, Доставка…) folded into a line's extraCost. */
+export type ExtraCostDetail = {
+  label: string | null;
+  amount: number;
+  supplier: string | null;
+  document: string | null;
+  accountingDate: string | null;
+  processNumber: string | null;
+};
+
+/** Document, supplier and price columns of the deliveries report; null when absent. */
+export type DeliveryDetails = {
+  documentNumber: string | null;
+  accountingDate: Date | null;
+  documentDate: Date | null;
+  supplierCode: string | null;
+  supplierName: string | null;
+  supplierTaxId: string | null;
+  supplierInvoiceNumber: string | null;
+  netUnitPrice: string | null;
+  originalUnitPrice: string | null;
+  currency: string | null;
+  exchangeRate: string | null;
+  enteredBy: string | null;
+  processCompleted: boolean | null;
+  extraCostDetails: ExtraCostDetail[] | null;
+};
+
+const EMPTY_DETAILS: DeliveryDetails = {
+  documentNumber: null,
+  accountingDate: null,
+  documentDate: null,
+  supplierCode: null,
+  supplierName: null,
+  supplierTaxId: null,
+  supplierInvoiceNumber: null,
+  netUnitPrice: null,
+  originalUnitPrice: null,
+  currency: null,
+  exchangeRate: null,
+  enteredBy: null,
+  processCompleted: null,
+  extraCostDetails: null,
+};
 
 export type ParsedDeliveryRow = {
   rowNum: number;
@@ -55,7 +166,7 @@ export type ParsedDeliveryRow = {
   sourceKey: string;
   /** Zeron „ID ред“ when the export carries it; such rows replace their whole process on import. */
   lineId: string | null;
-};
+} & DeliveryDetails;
 
 type ParseResult = {
   rows: ParsedDeliveryRow[];
@@ -65,24 +176,44 @@ type ParseResult = {
 type HeaderIndex = Partial<Record<DeliveryField, number>>;
 
 function normalizeHeader(value: string): string {
-  return value.trim().toLowerCase().replace(/\s+/g, " ");
+  return value.trim().toLowerCase().replace(/[–—]/g, "-").replace(/\s+/g, " ");
 }
 
-function buildHeaderIndex(headers: string[]): HeaderIndex {
+export function buildHeaderIndex(headers: string[]): HeaderIndex {
   const index: HeaderIndex = {};
+  const normalized = headers.map(normalizeHeader);
+  const claimed = new Set<number>();
+  const fields = Object.keys(HEADER_ALIASES) as DeliveryField[];
 
-  headers.forEach((header, i) => {
-    const normalized = normalizeHeader(header);
-    if (!normalized) return;
-    for (const [field, aliases] of Object.entries(HEADER_ALIASES)) {
-      if (aliases.some((alias) => normalized === alias || normalized.includes(alias))) {
-        index[field as DeliveryField] = i;
+  // Exact matches first, in alias order.
+  for (const field of fields) {
+    for (const alias of HEADER_ALIASES[field]) {
+      const pos = normalized.findIndex((header, i) => header === alias && !claimed.has(i));
+      if (pos !== -1) {
+        index[field] = pos;
+        claimed.add(pos);
+        break;
       }
     }
-  });
+  }
+
+  // Then the first unclaimed header containing an alias, for the original fields only.
+  for (const field of fields) {
+    if (index[field] !== undefined || EXACT_ONLY_FIELDS.has(field)) continue;
+    const pos = normalized.findIndex(
+      (header, i) =>
+        header !== "" &&
+        !claimed.has(i) &&
+        HEADER_ALIASES[field].some((alias) => header.includes(alias)),
+    );
+    if (pos !== -1) {
+      index[field] = pos;
+      claimed.add(pos);
+    }
+  }
 
   COLUMN_ORDER.forEach((field, i) => {
-    if (index[field] === undefined && headers[i]?.trim()) {
+    if (index[field] === undefined && !claimed.has(i) && headers[i]?.trim()) {
       index[field] = i;
     }
   });
@@ -201,18 +332,74 @@ function roundAmount(value: number): string {
   return Number(value.toFixed(6)).toString();
 }
 
+/** Zeron's OperationType: 10 is a material line, 30 an extra cost allocated to one. */
+const EXTRA_COST_OPERATION = "30";
+
+function optionalText(row: string[], index: HeaderIndex, field: DeliveryField): string | null {
+  return getCell(row, index, field) || null;
+}
+
+function optionalDate(row: string[], index: HeaderIndex, field: DeliveryField): Date | null {
+  const value = getCell(row, index, field);
+  return value ? parseDeliveryDate(value) : null;
+}
+
+function parseProcessCompleted(value: string): boolean | null {
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "приключен") return true;
+  if (normalized === "неприключен") return false;
+  return null;
+}
+
+function readDetails(row: string[], index: HeaderIndex): Omit<DeliveryDetails, "extraCostDetails"> {
+  return {
+    documentNumber: optionalText(row, index, "documentNumber"),
+    accountingDate: optionalDate(row, index, "accountingDate"),
+    documentDate: optionalDate(row, index, "documentDate"),
+    supplierCode: optionalText(row, index, "supplierCode"),
+    supplierName: optionalText(row, index, "supplierName"),
+    supplierTaxId: optionalText(row, index, "supplierTaxId"),
+    supplierInvoiceNumber: optionalText(row, index, "supplierInvoiceNumber"),
+    netUnitPrice: parseDecimal(getCell(row, index, "netUnitPrice")),
+    originalUnitPrice: parseDecimal(getCell(row, index, "originalUnitPrice")),
+    currency: optionalText(row, index, "currency"),
+    exchangeRate: parseDecimal(getCell(row, index, "exchangeRate")),
+    enteredBy: optionalText(row, index, "enteredBy"),
+    processCompleted: parseProcessCompleted(getCell(row, index, "processCompleted")),
+  };
+}
+
+/**
+ * An extra-cost row: OperationType 30 when the export has that column. Older exports
+ * mark one with a label in „Доп.разход“, or leave the label empty and carry only an
+ * amount, with no quantity and no unit cost.
+ */
+function isExtraCostRow(row: string[], index: HeaderIndex): boolean {
+  if (index.operationType !== undefined) {
+    return getCell(row, index, "operationType") === EXTRA_COST_OPERATION;
+  }
+  if (isExtraCostLabel(getCell(row, index, "extraCost"))) return true;
+  return (
+    getCell(row, index, "unitCost") === "" &&
+    getCell(row, index, "stockQuantity") === "" &&
+    getCell(row, index, "totalCost") !== ""
+  );
+}
+
 /**
  * Parses an export of „Опис на въведените доставки (детайлно)“ that includes „ID ред“.
  *
  * - Rows repeat once per attached file („Име файл“); they are merged by line ID and the
  *   file names joined.
  * - Extra-cost rows (Мито, Доставка…) share the line ID of the material line they are
- *   allocated to; their amounts (Себестойност) are summed into that line's extraCost.
+ *   allocated to; their amounts (Себестойност) are summed into that line's extraCost
+ *   and listed in extraCostDetails. Zeron's Себестойност and Ед.себестойност on the
+ *   material line already include them; Нетна цена does not.
  */
 function parseZeronLineRows(dataRows: string[][], headerIndex: HeaderIndex): ParseResult {
   const errors: ParseResult["errors"] = [];
   const lines = new Map<string, ParsedDeliveryRow & { files: Set<string> }>();
-  const extras = new Map<string, { rowNum: number; amounts: Map<string, number> }>();
+  const extras = new Map<string, { rowNum: number; charges: Map<string, ExtraCostDetail> }>();
 
   for (let i = 0; i < dataRows.length; i++) {
     const rowNum = i + 2;
@@ -227,15 +414,25 @@ function parseZeronLineRows(dataRows: string[][], headerIndex: HeaderIndex): Par
       if (!itemCode) throw new Error("Missing item code (Код артикул)");
       const lineId = normalizeLineId(lineIdRaw);
 
-      const extraLabel = getCell(row, headerIndex, "extraCost");
-      if (isExtraCostLabel(extraLabel)) {
+      if (isExtraCostRow(row, headerIndex)) {
+        const label = getCell(row, headerIndex, "extraCost") || null;
         const amount = parseDecimal(getCell(row, headerIndex, "totalCost"));
         if (amount === null) {
-          throw new Error(`Missing amount (Себестойност) for extra cost „${extraLabel}“`);
+          throw new Error(`Missing amount (Себестойност) for extra cost „${label ?? "без етикет"}“`);
         }
-        const entry = extras.get(lineId) ?? { rowNum, amounts: new Map() };
+        const extraDate = optionalDate(row, headerIndex, "extraAccountingDate");
+        const detail: ExtraCostDetail = {
+          label,
+          amount: Number(amount),
+          supplier: optionalText(row, headerIndex, "extraSupplier"),
+          document: optionalText(row, headerIndex, "extraDocument"),
+          accountingDate: extraDate ? extraDate.toISOString().slice(0, 10) : null,
+          processNumber: optionalText(row, headerIndex, "extraProcessNumber"),
+        };
+        const entry = extras.get(lineId) ?? { rowNum, charges: new Map() };
         // The same charge repeats once per attached file; count it once.
-        entry.amounts.set(`${extraLabel}|${amount}`, Number(amount));
+        const key = [label, amount, detail.document, detail.processNumber].join("|");
+        entry.charges.set(key, detail);
         extras.set(lineId, entry);
         continue;
       }
@@ -280,6 +477,8 @@ function parseZeronLineRows(dataRows: string[][], headerIndex: HeaderIndex): Par
         attachmentPresent: false,
         sourceKey: `${ZERON_LINE_KEY_PREFIX}${lineId}`,
         lineId,
+        ...readDetails(row, headerIndex),
+        extraCostDetails: null,
         files: new Set(sourceFileName ? [sourceFileName] : []),
       });
     } catch (error) {
@@ -299,8 +498,10 @@ function parseZeronLineRows(dataRows: string[][], headerIndex: HeaderIndex): Par
       });
       continue;
     }
-    const sum = [...entry.amounts.values()].reduce((total, amount) => total + amount, 0);
+    const charges = [...entry.charges.values()];
+    const sum = charges.reduce((total, charge) => total + charge.amount, 0);
     line.extraCost = roundAmount(sum);
+    line.extraCostDetails = charges;
   }
 
   const rows: ParsedDeliveryRow[] = [];
@@ -370,6 +571,7 @@ function parseLegacyRows(
           rowNum,
         }),
         lineId: null,
+        ...EMPTY_DETAILS,
       });
     } catch (error) {
       errors.push({

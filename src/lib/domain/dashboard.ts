@@ -58,6 +58,10 @@ export async function loadDeliveryPricePoints(filters?: {
     attachmentPresent: row.attachmentPresent,
     sourceTab: row.sourceTab,
     sourceFileName: row.sourceFileName,
+    netUnitPrice: toOptionalNumber(row.netUnitPrice),
+    accountingDate: row.accountingDate,
+    supplierName: row.supplierName,
+    supplierInvoiceNumber: row.supplierInvoiceNumber,
   }));
 }
 
