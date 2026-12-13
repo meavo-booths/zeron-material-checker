@@ -104,6 +104,8 @@ The **Entry errors** page checks for three kinds of mistake:
 
 Unit-of-measure mix-ups are listed below these.
 
+The page also lists **deliveries missing from Zeron's latest export**. These are stored processes whose date a newer line-ID import covered, but which that import didn't contain. That usually means the delivery was deleted in Zeron or re-entered under a new number, so its old rows are counted twice. Deliveries within 7 days of either end of the export's dates are not checked. Nothing is deleted automatically.
+
 ## Deploy
 
 See [docs/deployment.md](docs/deployment.md).

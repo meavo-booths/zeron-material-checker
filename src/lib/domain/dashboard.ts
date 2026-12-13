@@ -10,6 +10,13 @@ import {
 } from "@/lib/analysis/outliers";
 import { analyzeUnitMismatches } from "@/lib/analysis/unit-mismatch";
 import { analyzeEntryChecks } from "@/lib/analysis/entry-checks";
+import {
+  findMissingDeliveries,
+  type LineImportCoverage,
+  type MissingDeliveryFinding,
+  type StoredDelivery,
+} from "@/lib/analysis/missing-deliveries";
+import { ZERON_LINE_KEY_PREFIX } from "@/lib/import/deliveries";
 
 function toNumber(value: string | null | undefined): number {
   if (!value) return 0;
@@ -216,6 +223,47 @@ export async function getMaterialsCatalog(filters?: {
   };
 }
 
+/** Stored deliveries that a newer Zeron line-ID export covered by date but no longer contains. */
+export async function getMissingDeliveries(): Promise<MissingDeliveryFinding[]> {
+  const linePattern = `${ZERON_LINE_KEY_PREFIX}%`;
+  const [deliveries, coverages] = await Promise.all([
+    prisma.$queryRaw<
+      Array<{
+        processNumber: string;
+        deliveryDate: Date;
+        importRunId: string;
+        importedAt: Date;
+        importSourceName: string;
+        lineCount: bigint;
+        totalCost: number | null;
+        lineKeyed: boolean;
+      }>
+    >`
+      select d."processNumber", min(d."deliveryDate") as "deliveryDate", d."importRunId",
+             r."createdAt" as "importedAt", r."sourceName" as "importSourceName",
+             count(*) as "lineCount",
+             sum(case when d."totalCost" ~ '^-?[0-9]+([.][0-9]+)?$' then d."totalCost"::numeric end)::float as "totalCost",
+             bool_or(d."sourceKey" like ${linePattern}) as "lineKeyed"
+      from "ZeronDeliveryRow" d
+      join "ZeronImportRun" r on r.id = d."importRunId"
+      group by d."processNumber", d."importRunId", r."createdAt", r."sourceName"`,
+    prisma.$queryRaw<LineImportCoverage[]>`
+      select r.id as "importRunId", r."createdAt" as "importedAt", r."sourceName",
+             min(d."deliveryDate") as "firstDate", max(d."deliveryDate") as "lastDate"
+      from "ZeronImportRun" r
+      join "ZeronDeliveryRow" d on d."importRunId" = r.id
+      where d."sourceKey" like ${linePattern}
+      group by r.id, r."createdAt", r."sourceName"`,
+  ]);
+
+  const stored: StoredDelivery[] = deliveries.map((row) => ({
+    ...row,
+    lineCount: Number(row.lineCount),
+    totalCost: row.totalCost ?? 0,
+  }));
+  return findMissingDeliveries(stored, coverages);
+}
+
 export async function getUnitMismatchDashboardData(filters?: {
   itemCode?: string;
 }) {
@@ -224,12 +272,15 @@ export async function getUnitMismatchDashboardData(filters?: {
   });
   const findings = analyzeUnitMismatches(deliveries);
   const entryChecks = analyzeEntryChecks(deliveries);
+  const missingDeliveries = await getMissingDeliveries();
 
   return {
     findings,
     entryChecks,
+    missingDeliveries,
     stats: {
       entryCheckRows: entryChecks.length,
+      missingDeliveries: missingDeliveries.length,
       totalDeliveries: deliveries.length,
       suspectedRows: findings.length,
       affectedItems: new Set(findings.map((f) => f.itemCode)).size,
