@@ -15,12 +15,14 @@ export function CsvUploadForm() {
       onSubmit={(event) => {
         event.preventDefault();
         setError(null);
-        const formData = new FormData(event.currentTarget);
+        // React clears event.currentTarget once the handler returns, so keep the form.
+        const form = event.currentTarget;
+        const formData = new FormData(form);
         startTransition(async () => {
           try {
             const importResult = await importCsvAction(formData);
             setResult(importResult);
-            event.currentTarget.reset();
+            form.reset();
           } catch (err) {
             setError(err instanceof Error ? err.message : "Import failed");
           }
