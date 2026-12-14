@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireZeronAccess } from "@/lib/meavo-auth";
 import { getUnitMismatchDashboardData } from "@/lib/domain/dashboard";
 import {
+  formatAmount,
   formatCurrency,
   formatDate,
   formatPercent,
@@ -35,11 +36,14 @@ export default async function EntryErrorsPage({
       <div>
         <h1 className="text-2xl font-semibold text-meavo-ink">Entry errors</h1>
         <p className="mt-1 text-sm text-meavo-grey">
-          Delivery lines that look mistyped: prices entered in leva, misplaced decimal
-          points, totals that do not match quantity × unit cost, and unit-of-measure
-          mix-ups (e.g. 5×30m rolls entered as 150 rolls). Also lists deliveries that a
-          newer Zeron export no longer contains, which usually means they were deleted or
-          re-entered in Zeron and are now counted twice.
+          Delivery lines that look mistyped: prices entered in leva, prices exactly twice
+          or half the usual one, misplaced decimal points, jumps of about 10× from the
+          item&apos;s previous delivery, totals that do not match quantity × unit cost, and
+          unit-of-measure mix-ups (e.g. 5×30m rolls entered as 150 rolls). Prices are
+          compared on the invoice&apos;s net price, so allocated freight or customs does not
+          count as a price change. Sorted by the euro amount at stake. Also lists
+          deliveries that a newer Zeron export no longer contains, which usually means
+          they were deleted or re-entered in Zeron and are now counted twice.
         </p>
       </div>
 
@@ -183,7 +187,7 @@ export default async function EntryErrorsPage({
                     <td className="text-right">
                       {row.baselineUnitCost === null ? "—" : formatCurrency(row.baselineUnitCost)}
                     </td>
-                    <td className="text-right">{formatCurrency(row.impact)}</td>
+                    <td className="text-right">{formatAmount(row.impact)}</td>
                     <td className="text-meavo-grey">{row.explanation}</td>
                   </tr>
                 ))}
