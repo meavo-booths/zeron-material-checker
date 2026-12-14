@@ -60,7 +60,8 @@ export async function getSheetValues(
   const escapedTab = tabName.replace(/'/g, "''");
   const response = await sheets.spreadsheets.values.get({
     spreadsheetId,
-    range: `'${escapedTab}'!A:L`,
+    // The whole tab: the line-level report has 32 columns, not the old export's 12.
+    range: `'${escapedTab}'`,
   });
 
   return (response.data.values ?? []) as string[][];

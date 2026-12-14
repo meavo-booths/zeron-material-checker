@@ -602,6 +602,14 @@ export function parseDeliveryRowsFromMatrix(
   return parseLegacyRows(dataRows, headerIndex, sourceName);
 }
 
+/**
+ * True when the header row has Zeron's line ID („ID ред“), i.e. the line-level report.
+ * Older exports lack it and cannot be reconciled with line-keyed rows.
+ */
+export function isLineLevelHeader(headers: string[]): boolean {
+  return buildHeaderIndex(headers.map((cell) => (cell ?? "").trim())).lineId !== undefined;
+}
+
 export function parseDeliveryRowsFromCsv(text: string, sourceName: string): ParseResult {
   const { headers, rows } = parseCsv(text);
   const matrix = [headers, ...rows];
