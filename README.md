@@ -128,3 +128,11 @@ See [docs/deployment.md](docs/deployment.md).
 ```bash
 curl -H "Authorization: Bearer $CRON_SECRET" https://zeron.meavo.app/api/cron/sync-sheet
 ```
+
+## Daily Zeron feed
+
+Zeron e-mails the report „Опис на въведените доставки (детайлно) test“ to Boyan's mailbox every day. The Apps Script [`scripts/zeron-mail-feed.gs`](scripts/zeron-mail-feed.gs), bound to the sync workbook, copies the newest attachment into the tab **Zeron daily** every hour and labels the e-mail `Zeron feed/imported`. The cron sync above then imports that tab. Rows carry Zeron's „ID ред“, so each process in the file replaces its stored rows: corrections in Zeron update rather than duplicate.
+
+The tab is overwritten rather than adding one per day, so a forced re-sync can never replay an older day over a later correction. Setup steps are at the top of the script.
+
+The sheet sync reads whole tabs and imports only tabs with an „ID ред“ column. Older exports (such as the tab „21/07/2026“) are skipped as "old export format": importing them again would re-add rows of processes that Zeron has since deleted or re-entered. They stay in the workbook for reference.
