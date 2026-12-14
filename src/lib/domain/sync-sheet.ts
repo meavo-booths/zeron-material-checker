@@ -11,7 +11,11 @@ import {
   hashSheetValues,
   listSheetTabs,
 } from "@/lib/google-sheets-client";
-import { parseDeliveryRowsFromMatrix, parseDeliveryRowsFromCsv } from "@/lib/import/deliveries";
+import {
+  parseDeliveryRowsFromMatrix,
+  parseDeliveryRowsFromCsv,
+  ZERON_LINE_KEY_PREFIX,
+} from "@/lib/import/deliveries";
 import { emptyImportResult, type ImportResult } from "@/lib/import/types";
 import { prisma } from "@/lib/prisma";
 import type { SheetSyncResult, TabSyncStatus } from "@/lib/domain/sync-types";
@@ -24,25 +28,15 @@ function resolveImportStatus(errorCount: number, created: number): ZeronImportSt
   return ZeronImportStatus.SUCCESS;
 }
 
-async function persistDeliveryRows(
+type ParsedRows = ReturnType<typeof parseDeliveryRowsFromMatrix>["rows"];
+
+function toCreateInput(
   importRunId: string,
   sourceType: ZeronImportSourceType,
   sourceName: string,
-  rows: ReturnType<typeof parseDeliveryRowsFromMatrix>["rows"],
-): Promise<number> {
-  if (rows.length === 0) return 0;
-
-  const existing = await prisma.zeronDeliveryRow.findMany({
-    where: {
-      sourceKey: { in: rows.map((row) => row.sourceKey) },
-    },
-    select: { sourceKey: true },
-  });
-  const existingKeys = new Set(existing.map((row) => row.sourceKey));
-  const newRows = rows.filter((row) => !existingKeys.has(row.sourceKey));
-  if (newRows.length === 0) return 0;
-
-  const data: Prisma.ZeronDeliveryRowCreateManyInput[] = newRows.map((row) => ({
+  rows: ParsedRows,
+): Prisma.ZeronDeliveryRowCreateManyInput[] {
+  return rows.map((row) => ({
     importRunId,
     sourceKey: row.sourceKey,
     processNumber: row.processNumber,
@@ -60,10 +54,86 @@ async function persistDeliveryRows(
     attachmentPresent: row.attachmentPresent,
     sourceTab: sourceType === ZeronImportSourceType.GOOGLE_SHEET_TAB ? sourceName : null,
     sourceType,
+    documentNumber: row.documentNumber,
+    accountingDate: row.accountingDate,
+    documentDate: row.documentDate,
+    supplierCode: row.supplierCode,
+    supplierName: row.supplierName,
+    supplierTaxId: row.supplierTaxId,
+    supplierInvoiceNumber: row.supplierInvoiceNumber,
+    netUnitPrice: row.netUnitPrice,
+    originalUnitPrice: row.originalUnitPrice,
+    currency: row.currency,
+    exchangeRate: row.exchangeRate,
+    enteredBy: row.enteredBy,
+    processCompleted: row.processCompleted,
+    extraCostDetails: row.extraCostDetails ?? undefined,
   }));
+}
+
+/**
+ * Rows keyed by Zeron line ID replace every stored row of their process, so a delivery
+ * corrected in Zeron (price fixed, line removed) is updated rather than duplicated, and
+ * rows from older exports of the same process are dropped.
+ */
+async function replaceProcesses(
+  importRunId: string,
+  sourceType: ZeronImportSourceType,
+  sourceName: string,
+  rows: ParsedRows,
+): Promise<number> {
+  const processNumbers = [...new Set(rows.map((row) => row.processNumber))];
+  const [, created] = await prisma.$transaction([
+    prisma.zeronDeliveryRow.deleteMany({
+      where: { processNumber: { in: processNumbers } },
+    }),
+    prisma.zeronDeliveryRow.createMany({
+      data: toCreateInput(importRunId, sourceType, sourceName, rows),
+      skipDuplicates: true,
+    }),
+  ]);
+  return created.count;
+}
+
+async function persistDeliveryRows(
+  importRunId: string,
+  sourceType: ZeronImportSourceType,
+  sourceName: string,
+  rows: ParsedRows,
+): Promise<number> {
+  if (rows.length === 0) return 0;
+
+  const lineKeyed = rows.filter((row) => row.lineId !== null);
+  if (lineKeyed.length > 0) {
+    return replaceProcesses(importRunId, sourceType, sourceName, lineKeyed);
+  }
+
+  const existing = await prisma.zeronDeliveryRow.findMany({
+    where: {
+      sourceKey: { in: rows.map((row) => row.sourceKey) },
+    },
+    select: { sourceKey: true },
+  });
+  const existingKeys = new Set(existing.map((row) => row.sourceKey));
+
+  // Never let an old-format export re-add a process already loaded by line ID.
+  const lineKeyedProcesses = await prisma.zeronDeliveryRow.findMany({
+    where: {
+      processNumber: { in: [...new Set(rows.map((row) => row.processNumber))] },
+      sourceKey: { startsWith: ZERON_LINE_KEY_PREFIX },
+    },
+    select: { processNumber: true },
+    distinct: ["processNumber"],
+  });
+  const replacedProcesses = new Set(lineKeyedProcesses.map((row) => row.processNumber));
+
+  const newRows = rows.filter(
+    (row) => !existingKeys.has(row.sourceKey) && !replacedProcesses.has(row.processNumber),
+  );
+  if (newRows.length === 0) return 0;
 
   const result = await prisma.zeronDeliveryRow.createMany({
-    data,
+    data: toCreateInput(importRunId, sourceType, sourceName, newRows),
   });
 
   return result.count;
