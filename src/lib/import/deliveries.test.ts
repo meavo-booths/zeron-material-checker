@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildHeaderIndex, parseDeliveryRowsFromMatrix } from "@/lib/import/deliveries";
+import {
+  buildHeaderIndex,
+  isLineLevelHeader,
+  parseDeliveryRowsFromMatrix,
+} from "@/lib/import/deliveries";
 
 /** The test report's columns as exported on 13 Dec 2026, plus a stray „Количество“. */
 const REPORT_HEADERS = [
@@ -186,4 +190,29 @@ test("older exports without OperationType fold in unlabelled extra costs", () =>
   assert.deepEqual(errors, []);
   assert.equal(rows[0]!.extraCost, "3.5");
   assert.equal(rows[0]!.netUnitPrice, null);
+});
+
+/** The workbook tab „21/07/2026“: the old 12-column export, without Zeron's line ID. */
+const OLD_EXPORT_HEADERS = [
+  "Процес No",
+  "Дата изпълнение процес",
+  "Код артикул",
+  "Име артикул",
+  "Стоково количество",
+  "Мярка",
+  "Ед.себестойност",
+  "Себестойност",
+  "Склад",
+  "Доп.разход",
+  "Тип артикул",
+  "Име файл",
+];
+
+test("isLineLevelHeader accepts the line-level report and rejects the old export", () => {
+  assert.equal(isLineLevelHeader(REPORT_HEADERS), true);
+  // The daily e-mail's attachment starts at „ID Процес“, with no blank first column.
+  assert.equal(isLineLevelHeader(REPORT_HEADERS.slice(1)), true);
+  assert.equal(isLineLevelHeader(["Процес No", " ID ред ", "Код артикул"]), true);
+  assert.equal(isLineLevelHeader(OLD_EXPORT_HEADERS), false);
+  assert.equal(isLineLevelHeader([]), false);
 });

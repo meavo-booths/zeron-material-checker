@@ -12,6 +12,7 @@ import {
   listSheetTabs,
 } from "@/lib/google-sheets-client";
 import {
+  isLineLevelHeader,
   parseDeliveryRowsFromMatrix,
   parseDeliveryRowsFromCsv,
   ZERON_LINE_KEY_PREFIX,
@@ -153,6 +154,18 @@ async function importTab(
       rowCount: 0,
       errorCount: 0,
       message: "Tab is empty",
+    };
+  }
+
+  // Old exports have no line ID: importing one again would re-add rows of processes that
+  // Zeron has since deleted or re-entered. Only the line-level report is synced.
+  if (!isLineLevelHeader(values[0] ?? [])) {
+    return {
+      tabName,
+      status: "skipped",
+      rowCount: 0,
+      errorCount: 0,
+      message: "Old export format without „ID ред“: not imported",
     };
   }
 
