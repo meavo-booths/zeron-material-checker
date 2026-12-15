@@ -16,6 +16,11 @@ import {
   type MissingDeliveryFinding,
   type StoredDelivery,
 } from "@/lib/analysis/missing-deliveries";
+import {
+  reconcileWithFullExport,
+  type FullExportReconciliation,
+  type StoredProcess,
+} from "@/lib/analysis/full-export-reconciliation";
 import { ZERON_LINE_KEY_PREFIX } from "@/lib/import/deliveries";
 
 function toNumber(value: string | null | undefined): number {
@@ -268,6 +273,36 @@ export async function getMissingDeliveries(): Promise<MissingDeliveryFinding[]> 
   return findMissingDeliveries(stored, coverages);
 }
 
+/** Stored processes that the last full-history Zeron export did not contain. */
+export async function getFullExportReconciliation(): Promise<FullExportReconciliation> {
+  const linePattern = `${ZERON_LINE_KEY_PREFIX}%`;
+  const rows = await prisma.$queryRaw<
+    Array<Omit<StoredProcess, "lineCount" | "totalCost"> & {
+      lineCount: bigint;
+      totalCost: number | null;
+    }>
+  >`
+    select d."processNumber", d."importRunId",
+           r."createdAt" as "importedAt", r."sourceName" as "importSourceName",
+           min(coalesce(d."accountingDate", d."deliveryDate")) as "firstDate",
+           max(coalesce(d."accountingDate", d."deliveryDate")) as "lastDate",
+           max(d."supplierName") as "supplierName",
+           count(*) as "lineCount",
+           sum(case when d."totalCost" ~ '^-?[0-9]+([.][0-9]+)?$' then d."totalCost"::numeric end)::float as "totalCost",
+           bool_or(d."sourceKey" like ${linePattern}) as "lineKeyed"
+    from "ZeronDeliveryRow" d
+    join "ZeronImportRun" r on r.id = d."importRunId"
+    group by d."processNumber", d."importRunId", r."createdAt", r."sourceName"`;
+
+  return reconcileWithFullExport(
+    rows.map((row) => ({
+      ...row,
+      lineCount: Number(row.lineCount),
+      totalCost: row.totalCost ?? 0,
+    })),
+  );
+}
+
 export async function getUnitMismatchDashboardData(filters?: {
   itemCode?: string;
 }) {
@@ -276,13 +311,18 @@ export async function getUnitMismatchDashboardData(filters?: {
   });
   const findings = analyzeUnitMismatches(deliveries);
   const entryChecks = analyzeEntryChecks(deliveries);
-  const missingDeliveries = await getMissingDeliveries();
+  const [missingDeliveries, fullExportReconciliation] = await Promise.all([
+    getMissingDeliveries(),
+    getFullExportReconciliation(),
+  ]);
 
   return {
     findings,
     entryChecks,
     missingDeliveries,
+    fullExportReconciliation,
     stats: {
+      notInFullExport: fullExportReconciliation.missing.length,
       entryCheckRows: entryChecks.length,
       missingDeliveries: missingDeliveries.length,
       totalDeliveries: deliveries.length,

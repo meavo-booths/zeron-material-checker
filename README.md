@@ -109,6 +109,8 @@ Unit-of-measure mix-ups are listed below these.
 
 The page also lists **deliveries missing from Zeron's latest export**. These are stored processes whose date a newer line-ID import covered, but which that import didn't contain. That usually means the delivery was deleted in Zeron or re-entered under a new number, so its old rows are counted twice. Deliveries within 7 days of either end of the export's dates are not checked. Nothing is deleted automatically.
 
+It also lists **processes not in the last full Zeron export**. A line-ID import replaces every process it contains, so any process still stored from an earlier import was not in it. That only means something for an export of the whole history: the daily report covers the current month only. An import counts as a full export when its earliest date (`Дата осчетоводяване`, else the delivery date) is on or before the earliest date of everything imported before it. The newest such import is used, and only processes dated up to its latest date are listed, since newer ones may have been entered after the export was taken. This works the same for a sheet tab and a CSV upload, with no extra setting; the import result also says how many processes such an export did not contain. To run the check, export the report for the whole history and upload it, or put it in a tab of the sync workbook. Nothing is deleted automatically.
+
 ## Deploy
 
 See [docs/deployment.md](docs/deployment.md).

@@ -27,9 +27,11 @@ export default async function EntryErrorsPage({
 }) {
   await requireZeronAccess();
   const params = await searchParams;
-  const { findings, entryChecks, missingDeliveries, stats } = await getUnitMismatchDashboardData({
-    itemCode: params.itemCode?.trim() || undefined,
-  });
+  const { findings, entryChecks, missingDeliveries, fullExportReconciliation, stats } =
+    await getUnitMismatchDashboardData({
+      itemCode: params.itemCode?.trim() || undefined,
+    });
+  const { fullExport, missing: notInFullExport } = fullExportReconciliation;
 
   return (
     <div className="space-y-6">
@@ -43,12 +45,14 @@ export default async function EntryErrorsPage({
           compared on the invoice&apos;s net price, so allocated freight or customs does not
           count as a price change. Sorted by the euro amount at stake. Also lists
           deliveries that a newer Zeron export no longer contains, which usually means
-          they were deleted or re-entered in Zeron and are now counted twice.
+          they were deleted or re-entered in Zeron and are now counted twice, and processes
+          that the last full-history export did not contain.
         </p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
         <StatCard label="Deliveries scanned" value={stats.totalDeliveries} />
+        <StatCard label="Not in full export" value={stats.notInFullExport} />
         <StatCard label="Missing from Zeron" value={stats.missingDeliveries} />
         <StatCard label="Price entry checks" value={stats.entryCheckRows} />
         <StatCard label="Unit mix-ups" value={stats.suspectedRows} />
@@ -72,6 +76,84 @@ export default async function EntryErrorsPage({
           Apply filter
         </button>
       </form>
+
+      {!fullExport && (
+        <section className="space-y-3">
+          <h2 className="text-lg font-semibold text-meavo-ink">
+            Processes not in the last full Zeron export
+          </h2>
+          <div className="card">
+            <p className="text-sm text-meavo-grey">
+              No full-history export to compare with yet. An import counts as one when it
+              reaches back at least as far as everything imported before it; the daily report
+              covers the current month only. To check for processes deleted or re-entered in
+              Zeron, export „Опис на въведените доставки (детайлно)“ for the whole history and
+              upload it on the Sync page.
+            </p>
+          </div>
+        </section>
+      )}
+
+      {fullExport && (
+        <section className="space-y-3">
+          <div>
+            <h2 className="text-lg font-semibold text-meavo-ink">
+              Processes not in the last full Zeron export
+            </h2>
+            <p className="mt-1 text-sm text-meavo-grey">
+              {fullExport.sourceName}, imported {formatDate(fullExport.importedAt)}, covers{" "}
+              {formatDate(fullExport.firstDate)}–{formatDate(fullExport.lastDate)}, which reaches
+              back as far as everything stored before it, so it should contain every process
+              stored here up to {formatDate(fullExport.lastDate)}. These processes were not in
+              it. Look each one up in Zeron: if it was deleted, or re-entered under a new
+              number, its rows here are stale and should be removed. A process whose lines were
+              all rejected at import (e.g. no unit cost) can also show up here. Nothing is
+              deleted automatically.
+            </p>
+          </div>
+          {notInFullExport.length === 0 ? (
+            <div className="card">
+              <p className="text-sm text-meavo-grey">
+                Every stored process up to {formatDate(fullExport.lastDate)} is in this export.
+              </p>
+            </div>
+          ) : (
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Process</th>
+                    <th>Supplier</th>
+                    <th>Date</th>
+                    <th className="text-right">Lines</th>
+                    <th className="text-right">Total</th>
+                    <th>Last imported from</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {notInFullExport.map((row) => (
+                    <tr key={`${row.processNumber}-${row.importRunId}`}>
+                      <td className="font-medium">
+                        {row.processNumber}
+                        {!row.lineKeyed && (
+                          <span className="badge-warning ml-2">old format</span>
+                        )}
+                      </td>
+                      <td>{row.supplierName ?? "—"}</td>
+                      <td className="whitespace-nowrap">{formatDate(row.firstDate)}</td>
+                      <td className="text-right">{row.lineCount}</td>
+                      <td className="text-right">{formatAmount(row.totalCost)}</td>
+                      <td className="text-meavo-grey">
+                        {row.importSourceName} · {formatDate(row.importedAt)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
 
       {missingDeliveries.length > 0 && (
         <section className="space-y-3">

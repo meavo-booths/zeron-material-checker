@@ -19,6 +19,7 @@ import {
 } from "@/lib/import/deliveries";
 import { emptyImportResult, type ImportResult } from "@/lib/import/types";
 import { prisma } from "@/lib/prisma";
+import { getFullExportReconciliation } from "@/lib/domain/dashboard";
 import type { SheetSyncResult, TabSyncStatus } from "@/lib/domain/sync-types";
 
 export type { SheetSyncResult, TabSyncStatus } from "@/lib/domain/sync-types";
@@ -140,6 +141,30 @@ async function persistDeliveryRows(
   return result.count;
 }
 
+/**
+ * After a line-ID import: when it turned out to be a full-history export, how many stored
+ * processes it did not contain (listed on the Entry errors page). Null otherwise. Never
+ * fails the import.
+ */
+async function countProcessesMissingFromImport(
+  importRunId: string,
+  rows: ParsedRows,
+): Promise<number | null> {
+  if (!rows.some((row) => row.lineId !== null)) return null;
+  try {
+    const { fullExport, missing } = await getFullExportReconciliation();
+    return fullExport?.importRunId === importRunId ? missing.length : null;
+  } catch (error) {
+    console.error("Full-export reconciliation failed", error);
+    return null;
+  }
+}
+
+function describeMissing(count: number | null): string | undefined {
+  if (!count) return undefined;
+  return `Full export: ${count} stored process${count === 1 ? "" : "es"} not in it (see Entry errors)`;
+}
+
 async function importTab(
   spreadsheetId: string,
   tabName: string,
@@ -210,6 +235,7 @@ async function importTab(
     );
 
     const status = resolveImportStatus(errors.length, created);
+    const missingCount = await countProcessesMissingFromImport(importRun.id, rows);
     await prisma.zeronImportRun.update({
       where: { id: importRun.id },
       data: {
@@ -248,7 +274,10 @@ async function importTab(
       status: errors.length > 0 && created === 0 ? "failed" : "imported",
       rowCount: created,
       errorCount: errors.length,
-      message: errors.length > 0 ? `${errors.length} row validation errors` : undefined,
+      message:
+        [errors.length > 0 ? `${errors.length} row validation errors` : null, describeMissing(missingCount)]
+          .filter(Boolean)
+          .join(" · ") || undefined,
     };
   } catch (error) {
     await prisma.zeronImportRun.update({
@@ -355,6 +384,7 @@ export async function importCsvText(
     result.created = created;
     result.updated = 0;
     result.ok = errors.length === 0 || created > 0;
+    result.missingFromFullExport = await countProcessesMissingFromImport(importRun.id, rows);
 
     await prisma.zeronImportRun.update({
       where: { id: importRun.id },
